@@ -104,6 +104,14 @@ hr.rule { border: 0; border-top: 1px solid var(--rule); margin: 2.5rem 0; }
   .nav.open { display: flex; }
   .menu-toggle { display: inline-grid; }
   .header-search { display: none; }
+  .site-header .bar > .row { margin-left: auto; }
+}
+@media (max-width: 480px) {
+  .site-header .bar { gap: 8px; }
+  .brand .mark { font-size: 1.12rem; }
+  .site-header .bar > .row { gap: 6px; }
+  .icon-btn { height: 34px; min-width: 34px; padding: 0 8px; }
+  .site-header .btn.small { padding: 6px 10px; }
 }
 
 /* ---------- buttons & forms ---------- */
@@ -152,6 +160,7 @@ label.field > span { display: block; margin-bottom: 6px; font-weight: 500; }
 .hero .hints { margin-top: 14px; font-size: .9rem; color: var(--ink-3); }
 .hero .hints a { margin: 0 6px; }
 .stats-strip { display: flex; justify-content: center; gap: 36px; flex-wrap: wrap; margin-top: 34px; font-size: .9rem; color: var(--ink-3); }
+@media (max-width: 480px) { .stats-strip { gap: 18px 28px; } .stats-strip > div { min-width: 40%; text-align: center; } }
 .stats-strip strong { display: block; font-family: var(--display); font-size: 1.6rem; color: var(--ink); font-weight: 500; }
 .section { margin: 56px 0; }
 .section-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 18px; }

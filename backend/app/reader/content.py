@@ -69,6 +69,9 @@ def _source_url(url: str) -> str:
     return url
 
 
+CACHE_EXT = {"epub3": "epub", "epub": "epub", "epub_noimages": "epub", "html": "html", "txt": "txt", "kf8": "azw3", "kindle": "mobi", "html_zip": "zip", "rdf": "rdf"}
+
+
 def fetch_format(db: Session, book_id: int, kinds=PREFERRED_KINDS) -> tuple[BookFormat, Path]:
     """Return the best available format and a local cached copy of it."""
     fmts = {f.kind: f for f in db.scalars(select(BookFormat).where(BookFormat.book_id == book_id))}
@@ -83,7 +86,7 @@ def fetch_format(db: Session, book_id: int, kinds=PREFERRED_KINDS) -> tuple[Book
             if local.exists():
                 return f, local
             continue
-        ext ={"epub3": "epub", "epub": "epub", "epub_noimages": "epub", "html": "html", "txt": "txt"}[kind]
+        ext = CACHE_EXT.get(kind, "bin")
         path = book_dir(book_id) / f"{kind}.{ext}"
         if path.exists() and time.time() - path.stat().st_mtime < max_age:
             return f, path

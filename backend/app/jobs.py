@@ -17,7 +17,7 @@ import time
 import traceback
 from collections.abc import Callable
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -158,14 +158,24 @@ def drain(max_jobs: int = 10_000) -> int:
 
 
 def schedule_periodic(db: Session) -> list[int]:
-    """Called from cron. Daily: incremental sync, retries, availability batch. Weekly: full sync + verify."""
-    ids = [
-        enqueue(db, "catalog.incremental", dedupe=True).id,
-        enqueue(db, "catalog.retry", dedupe=True).id,
-        enqueue(db, "catalog.availability", {"batch": 500}, dedupe=True, priority=200).id,
-        enqueue(db, "tasks.expire", dedupe=True, priority=10).id,
-    ]
-    if now().weekday() == 0:  # Mondays, after PG's weekly feed rebuild
+    """Safe to call every hour from cron or the scheduler service: each job type is only
+    enqueued when its period has passed. Daily: incremental sync, retries, availability batch.
+    Hourly: release abandoned task claims. Weekly (Mondays, after PG rebuilds its feeds): full sync."""
+
+    def due(kind: str, hours: float) -> bool:
+        last = db.scalar(select(func.max(Job.created_at)).where(Job.kind == kind))
+        return last is None or now() - last > dt.timedelta(hours=hours)
+
+    ids = []
+    for kind, payload, hours, prio in (
+        ("catalog.incremental", None, 20, 100),
+        ("catalog.retry", None, 20, 100),
+        ("catalog.availability", {"batch": 500}, 20, 200),
+        ("tasks.expire", None, 0.9, 10),
+    ):
+        if due(kind, hours):
+            ids.append(enqueue(db, kind, payload, dedupe=True, priority=prio).id)
+    if now().weekday() == 0 and due("catalog.full", 6 * 24):
         ids.append(enqueue(db, "catalog.full", dedupe=True, priority=150).id)
     db.commit()
     return ids

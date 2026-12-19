@@ -179,9 +179,9 @@ class WordFlag:
 @dataclass
 class Thresholds:
     conf_red: float = 50.0
-    conf_yellow: float = 80.0
+    conf_yellow: float = 90.0
     red: float = 0.70
-    yellow: float = 0.35
+    yellow: float = 0.30
     # Weights for the confidence signal (calibrated in eval/; see docs/OCR_EVALUATION.md)
     w_conf_red: float = 0.65
     w_conf_yellow: float = 0.30
@@ -207,6 +207,16 @@ def _candidates(w: str, res: LanguageResources) -> list[str]:
             if c != w and res.known(c):
                 out.add(c)
             start = i + 1
+    if not out and 3 <= len(w) <= 20 and w.isalpha():
+        # fall back to every word one edit away (SymSpell-style), keeping only well-attested words
+        lw = w.lower()
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        splits = [(lw[:i], lw[i:]) for i in range(len(lw) + 1)]
+        edits = {a + b[1:] for a, b in splits if b}
+        edits |= {a + b[1] + b[0] + b[2:] for a, b in splits if len(b) > 1}
+        edits |= {a + c + b[1:] for a, b in splits if b for c in letters}
+        edits |= {a + c + b for a, b in splits for c in letters}
+        out = {_match_case(e, w) for e in edits if e != lw and res.freq(e) >= 50}
     return sorted(out, key=lambda c: -res.freq(c))[:5]
 
 
@@ -285,7 +295,7 @@ def analyse_words(ocr: OcrOutput, res: LanguageResources, th: Thresholds | None 
                 if sugg:
                     f.suggestion = _match_case(sugg[0], c)
         # C. context: known word, but a confusable alternative fits much better
-        elif len(c) >= 2 and c.lower() not in ("i", "a"):
+        elif len(c) >= 2 and c.lower() not in ("i", "a") and not w.text.endswith("-") and not (idx in line_start and idx > 0 and words[idx - 1].text.endswith("-")):
             prev_w = cores[idx - 1] if idx > 0 else None
             next_w = cores[idx + 1] if idx + 1 < len(words) else None
             if prev_w and next_w:
@@ -385,10 +395,15 @@ def analyse_structure(ocr: OcrOutput) -> tuple[list[StructureIssue], dict]:
         ptext = " ".join(w.text for w in pw)
         dq = ptext.count('"')
         opens, closes = ptext.count("“"), ptext.count("”")
-        if (dq % 2 == 1) or (opens != closes and abs(opens - closes) >= 1 and (opens + closes) > 0):
-            issues.append(StructureIssue(pw[0].i, pw[-1].i, "Quotation marks in this paragraph don't balance. A quote mark may be missing or misread (it can also continue into the next paragraph).", "yellow", "quotes"))
+        # A quotation may run on into the next paragraph, so more opening than closing marks is
+        # normal. A closing mark with no opening one, or an odd number of straight quotes, is not.
+        if dq % 2 == 1 or closes > opens:
+            marked = [w for w in pw if any(q in w.text for q in '"”')][:6]
+            for w in marked:
+                issues.append(StructureIssue(w.i, w.i, "Quotation marks in this paragraph don't balance. Check this quote mark against the scan (a quote can also continue from the previous paragraph).", "yellow", "quotes"))
         if ptext.count("(") != ptext.count(")"):
-            issues.append(StructureIssue(pw[0].i, pw[-1].i, "Brackets in this paragraph don't balance.", "yellow", "brackets"))
+            for w in [w for w in pw if "(" in w.text or ")" in w.text][:6]:
+                issues.append(StructureIssue(w.i, w.i, "Brackets in this paragraph don't balance. Check this bracket against the scan.", "yellow", "brackets"))
         # Broken sentence: paragraph ends without punctuation, next paragraph starts lower case
         if k_i + 1 < len(keys):
             nxt = paras[keys[k_i + 1]]

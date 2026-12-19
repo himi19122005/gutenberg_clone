@@ -59,11 +59,25 @@ def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)
     return user_out(u)
 
 
+_FAILED: dict[str, list[float]] = {}
+LOGIN_WINDOW_S, LOGIN_MAX_FAILURES = 15 * 60, 8
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
-    u = db.scalar(select(User).where(func.lower(User.email) == body.email.strip().lower()))
+    """Per-account throttle against password guessing (per process; nginx also limits per IP,
+    see deploy/nginx.conf)."""
+    import time
+
+    key = body.email.strip().lower()
+    recent = [t for t in _FAILED.get(key, []) if time.time() - t < LOGIN_WINDOW_S]
+    if len(recent) >= LOGIN_MAX_FAILURES:
+        raise HTTPException(429, "Too many attempts. Please wait 15 minutes and try again.")
+    u = db.scalar(select(User).where(func.lower(User.email) == key))
     if u is None or not verify_password(body.password, u.password_hash) or not u.is_active:
+        _FAILED[key] = [*recent, time.time()]
         raise HTTPException(401, "That email and password don't match an account.")
+    _FAILED.pop(key, None)
     u.last_seen = now()
     db.commit()
     set_session_cookie(response, make_token(u))

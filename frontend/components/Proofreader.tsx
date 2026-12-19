@@ -249,7 +249,7 @@ export default function Proofreader({ task, onDone }: { task: TaskT; onDone: (ne
                       <button className="btn small ghost" disabled={busy} onClick={() => resolve("escalate")}>Not sure</button>
                     </div>
                   )}
-                  <p className="tiny muted" style={{ marginTop: 12 }}>Type exactly what is printed, including old spellings. If a quote mark belongs to the next word, type both together (‘Well,). Keys: J/K next or previous, C it\u2019s correct, E edit, ⏎ save, Esc leave the box.</p>
+                  <p className="tiny muted" style={{ marginTop: 12 }}>Type exactly what is printed, including old spellings. If a quote mark belongs to the next word, type both together (‘Well,). Keys: J/K next or previous, C it’s correct, E edit, ⏎ save, Esc leave the box.</p>
                 </>
               ) : (
                 <p className="notice success" style={{ marginTop: 12 }}>{current.status === "corrected" ? <>Corrected to “{current.resolution}”.</> : current.status === "confirmed" ? "Marked as correct." : current.status === "escalated" ? "Passed to an experienced volunteer." : "Handled by a page edit."}</p>

@@ -259,9 +259,9 @@ def upsert_records(db: Session, run: SyncRun, recs: list[BookRec], *, full: bool
                 db.add(BookChange(run_id=run.id, book_id=r.id, change="new", detail={"title": r.title}))
             else:
                 db.add(BookChange(run_id=run.id, book_id=r.id, change="metadata", detail={}))
-        for table, rows_ in ((BookAuthor, ba), (BookSubject, bs), (BookBookshelf, bb), (BookFormat, bf)):
+        for model, rows_ in ((BookAuthor, ba), (BookSubject, bs), (BookBookshelf, bb), (BookFormat, bf)):
             for j in range(0, len(rows_), 5000):
-                db.execute(pg_insert(table).values(rows_[j : j + 5000]).on_conflict_do_nothing())
+                db.execute(pg_insert(model).values(rows_[j : j + 5000]).on_conflict_do_nothing())
         db.flush()
         log.info("upserted %d/%d changed records", min(i + BATCH, len(changed)), len(changed))
 

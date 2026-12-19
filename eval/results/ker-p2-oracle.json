@@ -1,0 +1,14 @@
+{
+  "tasks": 27,
+  "by_kind": {
+    "verify": 27
+  },
+  "flags_confirmed": 102,
+  "flags_corrected": 62,
+  "flags_escalated": 0,
+  "spot_checks_passed": 0,
+  "spot_checks_failed": 0,
+  "full_checks": 0,
+  "unaligned_pages": [],
+  "errors": []
+}

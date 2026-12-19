@@ -55,5 +55,10 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
+    if s.env == "production":
+        if s.secret_key == "dev-only-change-me" or len(s.secret_key) < 32:
+            raise RuntimeError("PGR_SECRET_KEY must be set to a random value of at least 32 characters in production.")
+        if not s.cookie_secure:
+            raise RuntimeError("PGR_COOKIE_SECURE must be true in production (the site must be served over HTTPS).")
     s.data_dir.mkdir(parents=True, exist_ok=True)
     return s

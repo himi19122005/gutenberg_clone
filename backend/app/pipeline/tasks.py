@@ -41,7 +41,7 @@ def create_tasks_for_page(db: Session, page: Page, project: DigProject, pa) -> l
     elif page.seq % SPOT_CHECK_EVERY == 0:
         tasks.append(Task(project_id=project.id, page_id=page.id, kind="spot_check", required_level=1, priority=10, estimated_minutes=1, flag_count=0))
     else:
-        page.status = "reviewed"  # high confidence, nothing flagged; QA still samples it later
+        page.status = "reviewed"  # high confidence, nothing flagged; 1 in SPOT_CHECK_EVERY is spot-checked instead
     if difficult_struct and not any(t.kind == "full_check" for t in tasks):
         tasks.append(Task(project_id=project.id, page_id=page.id, kind="difficult", required_level=2, priority=70, estimated_minutes=5, flag_count=len(difficult_struct)))
     # Token layer for flag-level fixes

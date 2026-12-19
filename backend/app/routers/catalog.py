@@ -261,9 +261,10 @@ def search_books(
     suggestion = None
     if q and total == 0:
         row = db.execute(text("""
-            SELECT title FROM books WHERE is_available AND title % :q ORDER BY similarity(title, :q) DESC, downloads DESC LIMIT 1"""), {"q": q}).first()
+            SELECT title FROM books WHERE is_available AND :q <% title
+            ORDER BY word_similarity(:q, title) DESC, downloads DESC LIMIT 1"""), {"q": q}).first()
         if row is None:
-            row = db.execute(text("SELECT display_name FROM authors WHERE display_name % :q ORDER BY similarity(display_name, :q) DESC LIMIT 1"), {"q": q}).first()
+            row = db.execute(text("SELECT display_name FROM authors WHERE :q <% display_name ORDER BY word_similarity(:q, display_name) DESC LIMIT 1"), {"q": q}).first()
         suggestion = row[0] if row else None
     return {
         "total": total,

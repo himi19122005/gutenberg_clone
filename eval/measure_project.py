@@ -21,6 +21,18 @@ sys.path.insert(0, str(Path(__file__).parent))
 from align import alpha_words, build_index, cer, gt_text_from_html, locate, ocr_text_for_eval, tokens_with_spans, wer  # noqa: E402
 
 
+import re
+
+PUNCT_SPACE = re.compile(r"\s+([;:!?])")
+
+
+def conventions(t: str) -> str:
+    """PG transcribers close up the space this printer put before ; : ! ? (French-style
+    spacing). That is a transcription convention, not an OCR error, so the second set of
+    figures removes it from both sides."""
+    return PUNCT_SPACE.sub(r"\1", t)
+
+
 def strip_header(text: str, header: str | None) -> str:
     if not header:
         return text
@@ -49,7 +61,7 @@ def main() -> int:
             " (select text from page_text_versions v where v.id=p.current_version_id), "
             " (select count(*) from page_text_versions v where v.page_id=p.id) "
             "from pages p where p.project_id=%s order by p.seq", (args.project,)).fetchall()
-    tot = {"chars": 0, "first_edits": 0, "cur_edits": 0, "words": 0, "first_werr": 0.0, "cur_werr": 0.0}
+    tot = {"chars": 0, "first_edits": 0, "cur_edits": 0, "words": 0, "first_werr": 0.0, "cur_werr": 0.0, "first_werr_c": 0.0, "cur_werr_c": 0.0, "first_edits_c": 0.0, "cur_edits_c": 0.0}
     unaligned = []
     for pid, seq, header, first, cur, nver in pages:
         first_t = ocr_text_for_eval(strip_header(first or "", header))
@@ -64,6 +76,13 @@ def main() -> int:
         nw = len(al.gt_page.split())
         c1, c2 = cer(first_t, al.gt_page), cer(cur_t, al.gt_page)
         w1, w2 = wer(first_t, al.gt_page), wer(cur_t, al.gt_page)
+        g = conventions(al.gt_page)
+        w1c, w2c = wer(conventions(first_t), g), wer(conventions(cur_t), g)
+        c1c, c2c = cer(conventions(first_t), g), cer(conventions(cur_t), g)
+        tot["first_werr_c"] += w1c * nw
+        tot["cur_werr_c"] += w2c * nw
+        tot["first_edits_c"] += c1c * n
+        tot["cur_edits_c"] += c2c * n
         rows.append({"seq": seq, "versions": nver, "cer_ocr": round(c1, 5), "cer_now": round(c2, 5), "wer_ocr": round(w1, 5), "wer_now": round(w2, 5), "gt_chars": n})
         tot["chars"] += n
         tot["first_edits"] += c1 * n
@@ -75,6 +94,10 @@ def main() -> int:
         "pages": len(pages), "scored_pages": len(rows), "unaligned": unaligned,
         "cer_ocr": round(tot["first_edits"] / max(1, tot["chars"]), 5), "cer_now": round(tot["cur_edits"] / max(1, tot["chars"]), 5),
         "wer_ocr": round(tot["first_werr"] / max(1, tot["words"]), 5), "wer_now": round(tot["cur_werr"] / max(1, tot["words"]), 5),
+        "conventions_removed": {
+            "cer_ocr": round(tot["first_edits_c"] / max(1, tot["chars"]), 5), "cer_now": round(tot["cur_edits_c"] / max(1, tot["chars"]), 5),
+            "wer_ocr": round(tot["first_werr_c"] / max(1, tot["words"]), 5), "wer_now": round(tot["cur_werr_c"] / max(1, tot["words"]), 5),
+        },
         "char_edits_ocr": round(tot["first_edits"]), "char_edits_now": round(tot["cur_edits"]), "gt_chars": tot["chars"],
     }
     out = {"summary": summary, "pages": rows}

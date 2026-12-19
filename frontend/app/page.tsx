@@ -28,7 +28,7 @@ export default async function HomePage() {
   return (
     <>
       <section className="hero wrap">
-        <div className="kicker">A free library of {fmtNum(h.stats.books)} books</div>
+        <div className="kicker">A free library of {fmtNum(h.stats.books)} titles</div>
         <h1>Every book in Project Gutenberg, <em>beautifully</em> readable.</h1>
         <p className="lede">Classics, curiosities and forgotten treasures in the public domain. Read them here, download them for your e-reader, or help bring the next one to life.</p>
         <SearchBox big autoFocus={false} />

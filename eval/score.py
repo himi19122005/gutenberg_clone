@@ -118,7 +118,29 @@ def main() -> int:
             if ok and engine == args.pipeline_engine:
                 aligned_gt[rec["key"]] = gt_page
             row["aligned"] = ok
-            if ok:
+            if ok and "gt_text" in item:
+                # This dataset's ground truth covers only some regions of the page, so compare it
+                # with the best-matching stretch of the OCR text rather than the whole page.
+                from rapidfuzz import fuzz
+                from rapidfuzz.distance import Levenshtein as _L
+
+                g, o = align.squash(gt_page), align.squash(ocr_full)
+                al = fuzz.partial_ratio_alignment(g, o) if len(o) > len(g) else None
+                span = o[max(0, al.dest_start - 20): al.dest_end + 20] if al else o
+                row["cer"] = _L.distance(g, span) / max(1, len(g))
+                gw, sw = g.split(), span.split()
+                row["wer"] = _L.distance(gw, sw) / max(1, len(gw))
+                row["cer_with_headers"] = row["cer"]
+                row["gt_chars"], row["gt_words"] = len(g), len(gw)
+                row["mean_conf"] = rec.get("mean_conf")
+                row["partial_gt"] = True
+                # Reading order on multi-column newspaper pages differs between OCR and the ground
+                # truth, so also report an order-free measure: share of ground-truth words missing.
+                from collections import Counter as _C
+
+                gc, oc = _C(w.lower() for w in gw), _C(w.lower() for w in o.split())
+                row["bow_err"] = 1 - sum((gc & oc).values()) / max(1, sum(gc.values()))
+            elif ok:
                 row["cer"] = align.cer(ocr_body, gt_page)
                 row["wer"] = align.wer(ocr_body, gt_page)
                 row["cer_with_headers"] = align.cer(ocr_full, gt_page)
@@ -140,7 +162,11 @@ def main() -> int:
     summary: dict = {"engines": {}, "by_category": {}}
     keys_all = {r["key"] for r in pages if r.get("aligned")}
     # only pages every engine produced and aligned, so engines are compared on the same pages
-    common = set.intersection(*[{r["key"] for r in pages if r["engine"] == e and r.get("aligned")} for e in outs]) if outs else set()
+    common = set.intersection(*[{r["key"] for r in pages if r["engine"] == e and r.get("aligned") and not r.get("partial_gt")} for e in outs]) if outs else set()
+    summary["partial_gt_bag_of_words"] = {
+        e: {"pages": len(rs), "missing_gt_words": round(statistics.mean(r["bow_err"] for r in rs), 4)}
+        for e in outs if (rs := [r for r in pages if r["engine"] == e and r.get("partial_gt") and "bow_err" in r])
+    }
     for engine in outs:
         rows = [r for r in pages if r["engine"] == engine and r["key"] in common]
         if not rows:
@@ -224,6 +250,8 @@ def main() -> int:
     sel = {"pipeline_engine": eng, "words": len(words), "error_words": n_err, "missed_gt_words": missed_total, "gt_words": gt_words,
            "raw_wer_body": (n_err + missed_total) / max(1, gt_words)}
     sel["detector_default"] = evaluate([w["score"] >= analysis.Thresholds().yellow or w["c_struct"] for w in words])
+    sel["detector_words_only"] = evaluate([w["score"] >= analysis.Thresholds().yellow for w in words])
+    sel["structure_only"] = evaluate([w["c_struct"] for w in words])
     sel["detector_red_only"] = evaluate([w["score"] >= analysis.Thresholds().red for w in words])
     sel["confidence_only_below_80"] = evaluate([w["conf"] < 80 for w in words])
     sel["confidence_only_below_90"] = evaluate([w["conf"] < 90 for w in words])
