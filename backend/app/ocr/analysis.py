@@ -39,6 +39,7 @@ from .engines import OcrOutput, OcrWord
 # ---------------------------------------------------------------- lexicon & language model
 
 WORD_RX = re.compile(r"^[\W_]*(.*?)[\W_]*$", re.S)
+ABBREV = re.compile(r"^(?:[A-Za-z]{1,3}\.){1,3}[A-Za-z]{0,3}$|^&c$")  # i.e. e.g. viz. &c
 LETTERS = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿſæœÆŒ]")
 
 
@@ -125,12 +126,36 @@ CONFUSIONS = [
 ]
 SUSPICIOUS_PATTERNS = [
     (re.compile(r"[A-Za-z][0-9]|[0-9][A-Za-z]"), "mixes letters and digits", 0.45),
-    (re.compile(r"[a-z][A-Z][a-z]"), "capital letter inside a word", 0.3),
     (re.compile(r"[^\w'’\-.,;:!?\"“”‘()\[\]&ſæœ—–]"), "unusual symbol", 0.35),
     (re.compile(r"(.)\1\1"), "the same letter three times", 0.3),
     (re.compile(r"^[^A-Za-z0-9]{2,}$"), "punctuation only", 0.25),
     (re.compile(r"[a-z]{2,}[.,;:][a-z]{2,}"), "punctuation inside a word", 0.4),
 ]
+
+
+QUOTE_LOOKALIKE = re.compile(r"[¢©€®™]")
+MIXED_CASE = re.compile(r"[a-z][A-Z]")
+NAME_PREFIX = re.compile(r"^(Mac|Mc|O'|D'|De|Di|Du|La|Le|Van|Von|St)[A-Z]")
+
+
+def run_together(c: str, res: "LanguageResources") -> str | None:
+    """'asif' -> 'as if': a rare word that splits into two common ones."""
+    if len(c) < 4 or not c.isalpha() or res.freq(c) >= 5:
+        return None
+    best = None
+    for k in range(2, len(c) - 1):
+        a, b = c[:k], c[k:]
+        fa, fb = res.freq(a), res.freq(b)
+        short_ok = {"a", "i", "as", "an", "at", "be", "by", "do", "he", "if", "in", "is", "it", "me", "my", "no", "of", "on", "or", "so", "to", "up", "we"}
+        if (len(a) < 3 and a.lower() not in short_ok) or (len(b) < 3 and b.lower() not in short_ok):
+            continue
+        if c[:1].isupper() and len(a) < 4:
+            continue  # names: "Dandie" is not "Dan die"
+        if fa >= 300 and fb >= 300:
+            score = min(fa, fb)
+            if best is None or score > best[0]:
+                best = (score, f"{a} {b}")
+    return best[1] if best else None
 
 
 @dataclass
@@ -211,6 +236,12 @@ def analyse_words(ocr: OcrOutput, res: LanguageResources, th: Thresholds | None 
             flag(idx).add("confidence", f"The OCR engine was not confident about this word ({w.conf:.0f}%).", th.w_conf_red)
         elif w.conf < th.conf_yellow:
             flag(idx).add("confidence", f"The OCR engine was only partly confident ({w.conf:.0f}%).", th.w_conf_yellow)
+        if QUOTE_LOOKALIKE.search(w.text) and LETTERS.search(w.text):
+            flag(idx).add("pattern", "A symbol touches this word. OCR often reads an opening quote mark (‘) as ¢ or ©.", 0.6)
+        if c.isdigit() and len(c) == 1 and 0 < idx < len(words) - 1:
+            pw, nw = cores[idx - 1], cores[idx + 1]
+            if pw and nw and pw.isalpha() and nw.isalpha() and nw[:1].islower():
+                flag(idx).add("pattern", "A single digit among words. OCR often reads ‘I’ or ‘a’ as a digit.", 0.5)
         if not c or not LETTERS.search(c):
             if re.search(r"[^\w\s'’\-.,;:!?\"“”‘()\[\]&*†‡§¶—–]", w.text):
                 flag(idx).add("pattern", "Unusual characters that are often OCR noise.", 0.35)
@@ -219,11 +250,20 @@ def analyse_words(ocr: OcrOutput, res: LanguageResources, th: Thresholds | None 
         for rx, msg, weight in SUSPICIOUS_PATTERNS:
             if rx.search(c):
                 flag(idx).add("pattern", f"Looks unusual: {msg}.", weight)
+        if MIXED_CASE.search(c) and not NAME_PREFIX.match(c) and not c.isupper():
+            flag(idx).add("pattern", "Looks unusual: capital letters mixed into a word.", 0.3)
+        split = run_together(c, res)
+        if split:
+            f = flag(idx)
+            f.add("lexicon", f"Looks like two words run together (“{split}”).", 0.45)
+            f.suggestion = split
         hyphen_joined = None
         if w.text.endswith("-") and idx + 1 < len(words) and (idx + 1) in line_start:
             hyphen_joined = c + cores[idx + 1]
         parts = [p for p in re.split(r"[-—–]", c) if p]
-        unknown_parts = [p for p in parts if LETTERS.search(p) and not res.known(p) and not p.isupper()]
+        unknown_parts = [p for p in parts if LETTERS.search(p) and not res.known(p) and not p.isupper() and not ABBREV.match(p)]
+        if w.text.endswith("-") and idx == len(words) - 1:
+            unknown_parts = []  # word continues on the next page
         if hyphen_joined and res.known(hyphen_joined.replace("-", "")):
             unknown_parts = []
         if idx in line_start and idx > 0 and words[idx - 1].text.endswith("-"):
@@ -293,7 +333,9 @@ def _lines(words: list[OcrWord]) -> list[list[OcrWord]]:
     return lines
 
 
-PAGE_NUM_RX = re.compile(r"^\[?\(?[0-9ivxlcdmIVXLCDM]{1,6}\)?\]?$")
+PAGE_NUM_RX = re.compile(
+    r"^[\[(]?(\d{1,4}|(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})|(?=[IVXLCDM]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3}))[\])]?$"
+)
 FOOTNOTE_MARK_RX = re.compile(r"[*†‡§¶]|\[\d+\]|(?<=[a-z])\d{1,2}(?=[\s.,;:]|$)")
 
 
@@ -421,7 +463,13 @@ def analyse_page(ocr: OcrOutput, lang: str = "en", th: Thresholds | None = None,
             "reasons": f.reasons,
             "suggestion": f.suggestion,
         })
+    header_words: list[list[int]] = []
     for st in structure:
+        if st.kind == "header":
+            # Running headers and page numbers are not errors: they are recorded for the
+            # formatter, which removes them, and are not shown to volunteers.
+            header_words.append([st.word_start, st.word_end])
+            continue
         ws = ocr.words[st.word_start : st.word_end + 1] or ocr.words[:1]
         box = _union([w.box for w in ws]) if ws else None
         flags.append({
@@ -441,6 +489,7 @@ def analyse_page(ocr: OcrOutput, lang: str = "en", th: Thresholds | None = None,
     damage = (quality or {}).get("damage_score", 0.0)
     mean_conf = ocr.mean_conf or 0
     risk = min(1.0, (red * 2 + yellow) / n * 4 + damage * 0.5 + max(0.0, (85 - mean_conf) / 100))
+    info = {**info, "header_words": header_words}
     return PageAnalysis(
         flags=flags,
         word_scores=scores,

@@ -39,6 +39,8 @@ DOWNLOAD_LABELS = {
     "txt": ("Plain text", "UTF-8 text", "text/plain; charset=utf-8", "txt"),
 }
 
+NOT_PEOPLE = ("Various", "Anonymous", "Unknown", "Unknown author")
+
 # Hand-picked editorial selections; only ids present in the catalogue are shown.
 FEATURED_IDS = [1342, 84, 2701, 1513, 11, 98, 2600, 1080, 74, 345, 1260, 174, 64317, 2554, 768, 43]
 COLLECTIONS = [
@@ -87,7 +89,7 @@ def home(db: Session = Depends(get_db)):
     periods = dict(db.execute(text("SELECT period, count(*) FROM books WHERE period IS NOT NULL AND is_available GROUP BY period")).all())
     langs = db.execute(text("""
         SELECT l, count(*) FROM books, unnest(languages) l WHERE is_available GROUP BY l ORDER BY count(*) DESC LIMIT 16""")).all()
-    authors = db.scalars(select(Author).where(Author.book_count > 0).order_by(Author.total_downloads.desc()).limit(14)).all()
+    authors = db.scalars(select(Author).where(Author.book_count > 0, Author.name.not_in(NOT_PEOPLE)).order_by(Author.total_downloads.desc()).limit(16)).all()
     collections = []
     for c in COLLECTIONS:
         shelf = db.scalar(select(Bookshelf).where(Bookshelf.name == c["shelf"]))
@@ -378,7 +380,7 @@ def _similar(db: Session, book_id: int, subj_ids: list[int], author_ids: list[in
 
 @router.get("/authors")
 def list_authors(db: Session = Depends(get_db), q: str | None = None, letter: str | None = None, movement: str | None = None, page: int = Query(1, ge=1), per_page: int = Query(60, le=200)):
-    stmt = select(Author).where(Author.book_count > 0)
+    stmt = select(Author).where(Author.book_count > 0, Author.name.not_in(NOT_PEOPLE))
     if q:
         stmt = stmt.where(func.unaccent(Author.display_name).ilike(func.unaccent(f"%{q}%")) | func.unaccent(Author.name).ilike(func.unaccent(f"%{q}%")))
     if letter:

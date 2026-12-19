@@ -123,6 +123,35 @@ def run_tesseract(image: str | Path, lang: str = "eng", engine: str = "tesseract
 _rapid = None
 
 
+def _reading_order(result: list) -> list:
+    """Order detected lines top-to-bottom within columns, columns left-to-right.
+
+    PP-OCR returns line boxes without layout; sorting by y alone interleaves the
+    columns of a two-column page. Lines narrower than 55% of the text width are
+    assigned to the left or right column by their centre.
+    """
+    if not result:
+        return []
+    xs0 = [min(p[0] for p in r[0]) for r in result]
+    xs1 = [max(p[0] for p in r[0]) for r in result]
+    left, right = min(xs0), max(xs1)
+    width = max(1.0, right - left)
+    mid = left + width / 2
+    narrow = [(x1 - x0) < 0.55 * width for x0, x1 in zip(xs0, xs1)]
+    two_col = sum(narrow) > 0.6 * len(result) and sum(1 for x0, n in zip(xs0, narrow) if n and x0 > mid - 0.05 * width) > 0.2 * len(result)
+
+    def key(i):
+        r = result[i]
+        y = min(p[1] for p in r[0])
+        if two_col and narrow[i]:
+            col = 1 if (xs0[i] + xs1[i]) / 2 > mid else 0
+        else:
+            col = 0
+        return (col, y, xs0[i]) if two_col else (y, xs0[i])
+
+    return [result[i] for i in sorted(range(len(result)), key=key)]
+
+
 def run_rapidocr(image: str | Path) -> OcrOutput:
     global _rapid
     from rapidocr_onnxruntime import RapidOCR
@@ -133,7 +162,7 @@ def run_rapidocr(image: str | Path) -> OcrOutput:
     result, _elapse = _rapid(str(image))
     ms = int((time.perf_counter() - t) * 1000)
     words: list[OcrWord] = []
-    lines = sorted(result or [], key=lambda r: (min(p[1] for p in r[0]), min(p[0] for p in r[0])))
+    lines = _reading_order(result or [])
     # Group detected text lines into visual lines and paragraphs by vertical position.
     prev_bottom = None
     par = 1

@@ -78,7 +78,12 @@ def fetch_format(db: Session, book_id: int, kinds=PREFERRED_KINDS) -> tuple[Book
         f = fmts.get(kind)
         if f is None or f.status == "missing":
             continue
-        ext = {"epub3": "epub", "epub": "epub", "epub_noimages": "epub", "html": "html", "txt": "txt"}[kind]
+        if f.url.startswith("local://"):  # books published by this site's volunteers
+            local = Path(f.url[len("local://"):])
+            if local.exists():
+                return f, local
+            continue
+        ext ={"epub3": "epub", "epub": "epub", "epub_noimages": "epub", "html": "html", "txt": "txt"}[kind]
         path = book_dir(book_id) / f"{kind}.{ext}"
         if path.exists() and time.time() - path.stat().st_mtime < max_age:
             return f, path

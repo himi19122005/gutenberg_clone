@@ -297,12 +297,12 @@ class BookmarkIn(BaseModel):
 
 @router.get("/me/bookmarks")
 def all_bookmarks(user: User = Depends(current_user), db: Session = Depends(get_db), book_id: int | None = None):
-    stmt = select(Bookmark).where(Bookmark.user_id == user.id)
+    stmt = select(Bookmark, Book.title).join(Book, Book.id == Bookmark.book_id).where(Bookmark.user_id == user.id)
     if book_id:
         stmt = stmt.where(Bookmark.book_id == book_id)
     return [
-        {"id": m.id, "book_id": m.book_id, "chapter": m.chapter, "offset": m.offset, "excerpt": m.excerpt, "note": m.note, "created_at": m.created_at.isoformat()}
-        for m in db.scalars(stmt.order_by(Bookmark.book_id, Bookmark.chapter, Bookmark.offset))
+        {"id": m.id, "book_id": m.book_id, "book_title": title, "chapter": m.chapter, "offset": m.offset, "excerpt": m.excerpt, "note": m.note, "created_at": m.created_at.isoformat()}
+        for m, title in db.execute(stmt.order_by(Bookmark.book_id, Bookmark.chapter, Bookmark.offset))
     ]
 
 

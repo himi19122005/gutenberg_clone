@@ -96,12 +96,21 @@ def locate(ocr_text: str, gt_text: str, gt_toks=None, gt_index=None) -> Alignmen
     ow = [w for _, w in o_words]
     gw = [w for _, w in win]
     ops = Levenshtein.opcodes(ow, gw)
+    # Trim to the first and last *runs* of matching words. A lone common word ("the") matching
+    # far outside the page would otherwise drag extra ground-truth text into the window.
     first = last = None
-    for op in ops:
-        if op.tag == "equal":
-            if first is None:
+    eq = [op for op in ops if op.tag == "equal"]
+    solid = [op for op in eq if op.dest_end - op.dest_start >= 3] or eq
+    if solid:
+        first = solid[0].dest_start
+        last = solid[-1].dest_end - 1
+        # extend back over shorter matches that sit right next to the solid run in the OCR order
+        for op in eq:
+            if op.dest_end <= first and solid[0].src_start - op.src_end <= 2 and first - op.dest_end <= 2:
                 first = op.dest_start
-            last = op.dest_end - 1
+        for op in reversed(eq):
+            if op.dest_start > last and op.src_start - solid[-1].src_end <= 2 and op.dest_start - last <= 3:
+                last = op.dest_end - 1
     if first is None:
         return Alignment(False, "", ocr_text, anchors, "alignment found no common words")
     g_first_tok = win[first][0]

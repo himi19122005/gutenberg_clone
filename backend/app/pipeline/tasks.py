@@ -117,8 +117,23 @@ def _complete(db: Session, task: Task, user: User) -> None:
     open_flags = db.scalar(select(func.count()).select_from(Flag).where(Flag.page_id == page.id, Flag.status == "open"))
     if remaining == 0 and open_flags == 0:
         page.status = "reviewed"
+        db.flush()
+        _maybe_finish_project(db, page.project_id)
     db.add(AuditLog(user_id=user.id, action="task.submit", entity="task", entity_id=str(task.id)))
     award_achievements(db, user)
+
+
+def _maybe_finish_project(db: Session, project_id: int) -> None:
+    """When the last page of a book is reviewed, move it on to automatic quality checks."""
+    from ..jobs import enqueue
+
+    project = db.get(DigProject, project_id)
+    if project is None or project.status != "proofreading":
+        return
+    left = db.scalar(select(func.count()).select_from(Page).where(Page.project_id == project_id, Page.status.notin_(("reviewed", "approved"))))
+    busy = db.scalar(select(func.count()).select_from(Task).where(Task.project_id == project_id, Task.status.in_(("open", "claimed"))))
+    if left == 0 and busy == 0:
+        enqueue(db, "pipeline.qa", {"project_id": project_id, "auto_build": True}, dedupe=True)
 
 
 def submit_task(db: Session, task: Task, user: User, *, page_ok: bool = True) -> Task:
@@ -179,9 +194,12 @@ def resolve_flag(db: Session, flag: Flag, user: User, action: str, new_text: str
             raise ValueError("That correction is too long for one passage. Use the full-page editor instead.")
         if page.edit_mode == "tokens" and page.tokens is not None and flag.kind == "word":
             tokens = list(page.tokens)
+            stray = not any(ch.isalnum() for ch in "".join(tokens[flag.word_start: flag.word_end + 1]))
             tokens[flag.word_start] = new_text
             for i in range(flag.word_start + 1, flag.word_end + 1):
                 tokens[i] = ""
+            if stray:
+                _absorb_neighbours(tokens, flag.word_start, flag.word_end, new_text)
             page.tokens = tokens
             text = render_tokens(_words(db, page), tokens)
         else:
@@ -208,6 +226,32 @@ def resolve_flag(db: Session, flag: Flag, user: User, action: str, new_text: str
         task.flag_count = db.scalar(select(func.count()).select_from(Flag).where(Flag.page_id == page.id, Flag.status == "open"))
     db.commit()
     return c
+
+
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def _q(s: str) -> str:
+    return s.translate(_QUOTES)
+
+
+def _absorb_neighbours(tokens: list[str], start: int, end: int, new_text: str) -> None:
+    """OCR often splits a word from its quote mark ("‘ Well,"), so a highlight may cover only
+    the stray mark. When a volunteer types the whole printed word, glued to the mark with no
+    space ("‘Well,"), the next (or previous) word is already part of their correction and is
+    removed from the page so it doesn't appear twice. Only used when the highlight held no letters
+    or digits, and only an exact, space-free match counts."""
+    t = _q(new_text)
+    j = end + 1
+    while j < len(tokens) and tokens[j] == "":
+        j += 1
+    if j < len(tokens) and tokens[j] and len(t) > len(tokens[j]) and t.endswith(_q(tokens[j])) and not t[: -len(tokens[j])].endswith(" "):
+        tokens[j] = ""
+    k = start - 1
+    while k >= 0 and tokens[k] == "":
+        k -= 1
+    if k >= 0 and tokens[k] and len(t) > len(tokens[k]) and t.startswith(_q(tokens[k])) and not t[len(tokens[k]):].startswith(" "):
+        tokens[k] = ""
 
 
 def _replace_near(text: str, flag: Flag, new: str) -> str:

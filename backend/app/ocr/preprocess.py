@@ -48,31 +48,37 @@ def binarize(gray: np.ndarray) -> np.ndarray:
     return bw
 
 
-def estimate_skew(bw: np.ndarray) -> float:
-    """Skew angle in degrees from the minimum-area rectangle of text pixels (clamped to +-10)."""
-    ink = 255 - bw
-    # Join characters into line blobs so the rectangle follows text lines.
-    k = cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, bw.shape[1] // 60), 3))
-    lines = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, k)
-    coords = np.column_stack(np.where(lines > 0))
-    if len(coords) < 500:
+def estimate_skew(bw: np.ndarray, max_angle: float = 5.0, step: float = 0.2) -> float:
+    """Skew angle in degrees by projection-profile search.
+
+    Rotating a page so text lines are horizontal maximises the variance of its row
+    sums (sharp peaks for lines, troughs between them). Searched on a downscaled copy.
+    """
+    ink = (255 - bw).astype(np.float32) / 255.0
+    h, w = ink.shape
+    scale = 900.0 / max(w, 1) if w > 900 else 1.0
+    small = cv2.resize(ink, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale != 1.0 else ink
+    if small.mean() < 0.002:
         return 0.0
-    angles = []
-    contours, _ = cv2.findContours(lines, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for c in contours:
-        x, y, w, h = cv2.boundingRect(c)
-        if w > bw.shape[1] * 0.25 and h < bw.shape[0] * 0.05:
-            (_, _), (rw, rh), a = cv2.minAreaRect(c)
-            if rw < rh:
-                a = a - 90
-            if a > 45:
-                a -= 90
-            if a < -45:
-                a += 90
-            angles.append(a)
-    if not angles:
+    sh, sw = small.shape
+    centre = (sw / 2, sh / 2)
+
+    def score(angle: float) -> float:
+        m = cv2.getRotationMatrix2D(centre, angle, 1.0)
+        rot = cv2.warpAffine(small, m, (sw, sh), flags=cv2.INTER_NEAREST, borderValue=0)
+        return float(np.var(rot.sum(axis=1)))
+
+    angles = np.arange(-max_angle, max_angle + 1e-6, step)
+    scores = [score(a) for a in angles]
+    best = int(np.argmax(scores))
+    base = score(0.0)
+    # Require a clear improvement over no rotation, else keep the page as is.
+    if base > 0 and scores[best] < base * 1.02:
         return 0.0
-    return float(np.clip(np.median(angles), -10, 10))
+    # refine around the best coarse angle
+    fine = np.arange(angles[best] - step, angles[best] + step + 1e-6, step / 4)
+    fs = [score(a) for a in fine]
+    return float(round(fine[int(np.argmax(fs))], 2))
 
 
 def estimate_columns(bw: np.ndarray) -> int:
