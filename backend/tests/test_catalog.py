@@ -124,3 +124,24 @@ def test_scheduler_is_idempotent(db):
 
     db.query(Job).filter(Job.id.in_(first)).delete(synchronize_session=False)
     db.commit()
+
+
+def test_admin_hide_survives_sync(db, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.models import User
+
+    c = TestClient(app)
+    c.post("/api/auth/register", json={"email": "cat-admin@example.org", "password": "password-123", "display_name": "Admin"})
+    u = db.scalar(select(User).where(User.email == "cat-admin@example.org"))
+    u.role = "admin"
+    db.commit()
+    assert c.patch("/api/admin/books/84", json={"is_available": False}).status_code == 422  # a reason is required
+    assert c.patch("/api/admin/books/84", json={"is_available": False, "reason": "test takedown"}).status_code == 200
+    assert c.get("/api/books", params={"q": "frankenstein"}).json()["total"] == 0
+    sync.full_sync(db, _tar(tmp_path, ["pg84.rdf"]), download=False)
+    db.expire_all()
+    assert db.get(Book, 84).is_available is False
+    assert c.patch("/api/admin/books/84", json={"is_available": True}).status_code == 200
+    assert c.get("/api/books", params={"q": "frankenstein"}).json()["total"] >= 1

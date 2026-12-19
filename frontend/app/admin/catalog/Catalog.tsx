@@ -8,6 +8,58 @@ type Run = { id: number; kind: string; status: string; started_at: string; finis
 type C = { totals: Record<string, number>; formats: Record<string, number>; pending_sync_jobs: number; last_verification: Run | null; runs: Run[]; errors: { id: number; book_id: number; stage: string; message: string; attempts: number; at: string }[];
   changes: { book_id: number; change: string; detail: Record<string, unknown>; at: string; title: string }[]; recently_added: { id: number; title: string; authors: string; first_seen: string }[]; missing_files: { book_id: number; title: string; kind: string; url: string; http_status: number; checked: string }[] };
 
+type AdminBook = { id: number; title: string; authors: string; available: boolean; reason: string | null; source: string; duplicate_group: number | null; updated_at: string | null; formats: { kind: string; status: string; http_status: number | null }[] };
+
+function ManageBook() {
+  const [num, setNum] = useState("");
+  const [b, setB] = useState<AdminBook | null>(null);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  async function find(e?: React.FormEvent) {
+    e?.preventDefault();
+    setNote(null);
+    try { setB(await call<AdminBook>(`/api/admin/books/${Number(num)}`)); } catch (err) { setB(null); setNote((err as Error).message); }
+  }
+  async function setAvailable(available: boolean) {
+    if (!b) return;
+    try { await call(`/api/admin/books/${b.id}`, { method: "PATCH", body: { is_available: available, reason } }); setReason(""); find(); setNote(available ? "The book is visible again." : "The book is hidden from the library."); }
+    catch (err) { setNote((err as Error).message); }
+  }
+  async function refresh() {
+    if (!b) return;
+    try { const r = await call<{ job_id: number }>("/api/admin/catalog/sync", { body: { kind: "ids", ids: [b.id] } }); setNote(`Refreshing from Project Gutenberg (job #${r.job_id}).`); }
+    catch (err) { setNote((err as Error).message); }
+  }
+  return (
+    <div className="card" style={{ padding: 18, margin: "18px 0" }}>
+      <form className="row" onSubmit={find}>
+        <label className="small" htmlFor="booknum">Manage a book</label>
+        <input id="booknum" type="text" className="input" style={{ width: 160 }} inputMode="numeric" placeholder="Ebook number" value={num} onChange={(e) => setNum(e.target.value.replace(/\D/g, ""))} />
+        <button className="btn small" type="submit" disabled={!num}>Find</button>
+        {note && <span className="small muted">{note}</span>}
+      </form>
+      {b && (
+        <div style={{ marginTop: 14 }}>
+          <p><Link href={`/books/${b.id}`}><strong>{b.title}</strong></Link> <span className="muted">{b.authors} · #{b.id} · {b.available ? "visible" : "hidden"}{b.duplicate_group ? ` · possible duplicate (group ${b.duplicate_group})` : ""}</span></p>
+          {b.reason && <p className="small muted">{b.reason}</p>}
+          <p className="small muted">Files: {b.formats.map((f) => `${f.kind} (${f.status}${f.http_status ? " " + f.http_status : ""})`).join(", ") || "none"}</p>
+          <div className="row">
+            <button className="btn small" onClick={refresh}>Refresh from Project Gutenberg</button>
+            {b.available ? (
+              <>
+                <input type="text" className="input" style={{ minWidth: 260 }} placeholder="Reason for hiding (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                <button className="btn small danger" disabled={!reason.trim()} onClick={() => setAvailable(false)}>Hide from library</button>
+              </>
+            ) : (
+              <button className="btn small" onClick={() => setAvailable(true)}>Show in library</button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Catalog() {
   const [c, setC] = useState<C | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -45,6 +97,7 @@ export default function Catalog() {
         <button className="btn small" onClick={() => sync("availability")}>Check file availability</button>
         {msg && <span className="small muted">{msg}</span>}
       </div>
+      <ManageBook />
       <h2 style={{ fontSize: "1.25rem", margin: "26px 0 10px" }}>Runs</h2>
       <div className="table-wrap"><table className="data"><thead><tr><th>#</th><th>Kind</th><th>Status</th><th>Started</th><th>Source</th><th>New</th><th>Updated</th><th>Unchanged</th><th>Failed</th><th>Withdrawn</th><th>Dupes</th><th>File changes</th></tr></thead><tbody>
         {c.runs.map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.kind}</td><td><span className={`badge ${r.status === "done" || r.status === "verified" ? "green" : r.status === "running" ? "yellow" : "red"}`}>{r.status}</span></td><td className="nowrap">{new Date(r.started_at).toLocaleString()}</td>

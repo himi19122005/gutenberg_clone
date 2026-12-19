@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_admin, require_reviewer
 from ..db import get_db
+from ..catalog.sync import ADMIN_HIDDEN
 from ..jobs import enqueue
-from ..models import AuditLog, BookChange, Correction, DigProject, Job, Page, Publication, QaRun, SourceFile, SyncError, SyncRun, Task, User, now
+from ..models import AuditLog, Book, BookChange, Correction, DigProject, Job, Page, Publication, QaRun, SourceFile, SyncError, SyncRun, Task, User, now
 from ..pipeline import ingest, publish
 from ..pipeline import tasks as T
 from .volunteer import project_card
@@ -88,6 +89,37 @@ def trigger_sync(body: SyncIn, db: Session = Depends(get_db), user: User = Depen
     db.add(AuditLog(user_id=user.id, action="catalog.sync", entity="job", entity_id=str(job.id), data={"kind": body.kind}))
     db.commit()
     return {"job_id": job.id}
+
+
+class BookAdminIn(BaseModel):
+    is_available: bool
+    reason: str | None = Field(None, max_length=500)
+
+
+@router.get("/books/{book_id}")
+def admin_book(book_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    b = db.get(Book, book_id)
+    if b is None:
+        raise HTTPException(404, "No book with that number")
+    return {"id": b.id, "title": b.title, "authors": b.author_names, "available": b.is_available, "reason": b.unavailable_reason,
+            "source": b.source, "duplicate_group": b.duplicate_group, "updated_at": b.updated_at.isoformat() if b.updated_at else None,
+            "formats": [{"kind": f.kind, "status": f.status, "http_status": f.http_status} for f in b.formats if not f.kind.startswith(("cover", "audio"))]}
+
+
+@router.patch("/books/{book_id}")
+def admin_set_book(book_id: int, body: BookAdminIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Hide a book (e.g. a takedown request or a broken record) or show it again. The next
+    catalogue sync does not undo a hide made here: the reason is kept and shown to admins."""
+    b = db.get(Book, book_id)
+    if b is None:
+        raise HTTPException(404, "No book with that number")
+    if not body.is_available and not (body.reason or "").strip():
+        raise HTTPException(422, "Please give a reason for hiding the book.")
+    b.is_available = body.is_available
+    b.unavailable_reason = None if body.is_available else f"{ADMIN_HIDDEN}: {body.reason.strip()}"
+    db.add(AuditLog(user_id=user.id, action="book.show" if body.is_available else "book.hide", entity="book", entity_id=str(book_id), data={"reason": body.reason}))
+    db.commit()
+    return {"ok": True, "available": b.is_available}
 
 
 # ---------------------------------------------------------------- jobs

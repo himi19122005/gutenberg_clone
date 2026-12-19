@@ -22,7 +22,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from lxml import etree
-from sqlalchemy import Integer, any_, column, delete, func, literal, select, table, text, update
+from sqlalchemy import Integer, any_, case, column, delete, func, literal, select, table, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
@@ -50,6 +50,9 @@ log = logging.getLogger("pgr.sync")
 
 READABLE_KINDS = {"epub3", "epub", "epub_noimages", "html", "html_noimages", "txt", "txt_file", "html_file"}
 BATCH = 1000
+
+
+ADMIN_HIDDEN = "Hidden by an administrator"
 
 
 def feeds_dir() -> Path:
@@ -208,7 +211,12 @@ def upsert_records(db: Session, run: SyncRun, recs: list[BookRec], *, full: bool
         rows = [_book_row(r) for r in chunk]
         stmt = pg_insert(Book).values(rows)
         cols = [c for c in rows[0] if c != "id"]
-        stmt = stmt.on_conflict_do_update(index_elements=["id"], set_={c: stmt.excluded[c] for c in cols})
+        set_ = {c: stmt.excluded[c] for c in cols}
+        # an administrator's hide (takedown, broken record) survives later syncs
+        admin_hidden = Book.unavailable_reason.like(f"{ADMIN_HIDDEN}%")
+        set_["is_available"] = case((admin_hidden, Book.is_available), else_=stmt.excluded.is_available)
+        set_["unavailable_reason"] = case((admin_hidden, Book.unavailable_reason), else_=stmt.excluded.unavailable_reason)
+        stmt = stmt.on_conflict_do_update(index_elements=["id"], set_=set_)
         db.execute(stmt)
         ids = [r.id for r in chunk]
         db.execute(delete(BookAuthor).where(BookAuthor.book_id.in_(ids)))
