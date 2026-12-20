@@ -30,7 +30,55 @@ This project is not affiliated with or endorsed by Project Gutenberg.
 | [docs/OCR_EVALUATION.md](docs/OCR_EVALUATION.md) | experiments and results |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | production setup, backups, monitoring |
 
-## Run it locally
+## Try it on your computer (Windows or Mac)
+
+You need about 6 GB of free disk space and an internet connection. Nothing else is
+installed on your computer apart from Docker Desktop; everything runs inside it.
+
+1. **Install Docker Desktop** from docker.com and start it.
+   On Windows, accept its offer to turn on WSL 2 if it asks, then restart.
+   Wait until Docker Desktop says it is running.
+2. **Get the code.** Either run `git clone https://github.com/himi19122005/gutenberg_clone`
+   or, on the GitHub page, choose **Code → Download ZIP** and unzip it.
+3. **Open a terminal in that folder.**
+   * Windows: open the folder in File Explorer, right-click an empty spot and choose
+     **Open in Terminal** (or type `powershell` in the address bar and press Enter).
+   * Mac: open Terminal, type `cd ` (with a space), drag the folder onto the window, press Enter.
+4. **Start it:**
+   ```sh
+   docker compose up --build
+   ```
+   The first time takes a while (it downloads and builds about 3 GB). Leave this window open;
+   closing it or pressing Ctrl+C stops the site.
+5. **Open http://localhost:3000** in your browser.
+
+On the first start the site imports Project Gutenberg's whole catalogue in the background
+(about 120 MB from gutenberg.org, then roughly 15–60 minutes of processing depending on your
+computer). The library stays empty until the import finishes, then all books appear at once.
+You can follow it with `docker compose logs -f worker`.
+
+**Sign in as the local administrator:** `admin@example.org`, password `change-me-please`.
+These are fixed for local use, and the site is only reachable from your own computer.
+To use other values, change `LOCAL_ADMIN_EMAIL` and `LOCAL_ADMIN_PASSWORD` in
+`docker-compose.yml` before the first start.
+
+Useful commands (run in the same folder, in a second terminal window):
+
+| What | Command |
+|---|---|
+| Start again later (no rebuild) | `docker compose up` |
+| Run in the background | `docker compose up -d`, then `docker compose stop` to stop |
+| See what the background worker is doing | `docker compose logs -f worker` |
+| Better error highlighting for proofreading (optional, downloads ~300 books at 2 s each, about 15 min) | `docker compose exec worker sh -c "python -m app.ocr.lexicon_build fetch --out /data/pgr/corpus --n 300 && python -m app.ocr.lexicon_build build --corpus /data/pgr/corpus --out /data/pgr/lexicon.pkl.gz"` |
+| Delete everything, including the imported catalogue | `docker compose down -v` |
+
+To try volunteering, go to **Admin → Digitisation**, create a project and upload page scans
+(a ZIP of images or a PDF). After OCR finishes, the pages appear under **Volunteer**.
+
+This setup is for trying the site out. For a public server, use `deploy/docker-compose.yml`
+and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Run it locally without Docker (for development)
 
 Requirements: Python 3.12+, Node 22, PostgreSQL 16, Tesseract 5 (+ `tessdata_best`),
 poppler-utils, hunspell dictionaries, Java 11+ (for epubcheck).

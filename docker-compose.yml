@@ -1,0 +1,61 @@
+# Try Gutenberg Reimagined on your own computer:
+#     docker compose up --build
+# then open http://localhost:3000
+#
+# Local use only: fixed passwords, no HTTPS, the site is reachable only from this computer.
+# For a public server use deploy/docker-compose.yml (see docs/DEPLOYMENT.md).
+name: gutenberg-local
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pgr
+      POSTGRES_PASSWORD: pgr
+      POSTGRES_DB: pgr
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U pgr -d pgr"], interval: 5s, timeout: 5s, retries: 30}
+
+  api:
+    build: {context: ., dockerfile: deploy/backend.Dockerfile}
+    image: gutenberg-local-backend
+    restart: unless-stopped
+    command: ["local-start"]
+    environment: &backend_env
+      PGR_ENV: development
+      PGR_DATABASE_URL: postgresql+psycopg://pgr:pgr@db:5432/pgr
+      PGR_SECRET_KEY: local-only-secret-not-for-a-public-server-0123456789
+      PGR_COOKIE_SECURE: "false"
+      PGR_CORS_ORIGINS: http://localhost:3000
+      PGR_DATA_DIR: /data/pgr
+      LOCAL_ADMIN_EMAIL: admin@example.org
+      LOCAL_ADMIN_PASSWORD: change-me-please
+      LOCAL_AUTO_IMPORT: "1"
+    volumes: [pgrdata:/data/pgr]
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  worker:
+    build: {context: ., dockerfile: deploy/backend.Dockerfile}
+    image: gutenberg-local-backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli", "worker"]
+    environment: *backend_env
+    volumes: [pgrdata:/data/pgr]
+    depends_on: {api: {condition: service_healthy}}
+
+  web:
+    build: {context: ., dockerfile: deploy/frontend.Dockerfile, args: {API_URL: "http://api:8000"}}
+    image: gutenberg-local-web
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: {api: {condition: service_healthy}}
+
+volumes:
+  pgdata:
+  pgrdata:

@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+**/.venv
+eval
+docs
+*.log
+deploy/.env
+deploy/tls
